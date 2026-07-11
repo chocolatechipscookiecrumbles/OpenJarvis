@@ -11,7 +11,7 @@ The structured JSON artifact is the source of truth. Markdown remains a determin
 - `EmailDigestPage` currently polls a run every two seconds, but a run exposes only lifecycle status and timestamps.
 - `EmailDigestService` receives one opaque `str` from `Jarvis.ask()`, so it cannot distinguish collection, comparison, analysis, and persistence.
 - `EmailDigestAgent` already has normalized email records, categories, stable thread IDs, important items, and computed deltas. It currently sends the whole prior history record to the model and saves only raw Markdown plus partial metadata.
-- Existing history and API privacy behavior remains mandatory: never save or return full bodies or collector-provided Gmail URLs. The UI may construct a direct Gmail link from the already stored opaque Gmail message ID.
+- Existing history and API privacy behavior remains mandatory: never save or return full bodies or Gmail URLs.
 - Existing Markdown history must remain readable; no migration or re-generation of old digests is required.
 
 ## Scope
@@ -25,13 +25,12 @@ In scope:
 - phase-based live generation status;
 - explicit prior-digest comparison metadata;
 - a checked-in prompt/output template;
-- a structured React digest view with legacy Markdown fallback;
-- read-only `Open in Gmail` actions that direct the user to the referenced message without mutating Gmail.
+- a structured React digest view with legacy Markdown fallback.
 
 Out of scope:
 
 - manual action completion tracking;
-- raw email bodies, collector-provided Gmail URLs, reply drafts, or inbox mutation;
+- Gmail links, raw email bodies, reply drafts, or inbox mutation;
 - a second model call solely to compare history;
 - automatic migration of existing history records;
 - changing schedule policy or the CLI command surface.
@@ -76,7 +75,7 @@ Create `src/openjarvis/email_digest_contract.py` with Pydantic models for `Email
 }
 ```
 
-Every `TriageItem` retains only safe existing identity and classification fields: `stable_id`, opaque Gmail `message_id`, sender, subject/title, received time, categories, priority score, and the model-written `why_it_matters`, `key_details`, `suggested_next_action`, `deadline`, and `deadline_confidence`. It must not contain a body, collector-provided Gmail URL, recipients, or prompt input.
+Every `TriageItem` retains only safe existing identity and classification fields: `stable_id`, sender, subject/title, received time, categories, priority score, and the model-written `why_it_matters`, `key_details`, `suggested_next_action`, `deadline`, and `deadline_confidence`. It must not contain a message ID, body, Gmail URL, recipients, or prompt input.
 
 ### 2. Deterministic Triage and Model Analysis
 
@@ -146,7 +145,6 @@ Refactor `frontend/src/pages/EmailDigestPage.tsx` into small sibling components 
 - `DigestOverview`: a compact metrics row for `Scanned`, `Act now`, `Newly surfaced`, and `Ongoing`, plus the window and warnings.
 - `TriageLane`: dense accessible item lists for `Act now`, `Time-sensitive`, `Read`, and `Low value`. Each item shows sender, subject, category chips, why it matters, deadline confidence, and next action when present. Selecting an item expands its detail inline without replacing the summary.
 - `DigestComparison`: newly surfaced and ongoing priority counts with a plain statement of exactly what prior context was used and how matching works.
-- `OpenInGmailButton`: an external-link icon command that calls `buildGmailMessageUrl(messageId)` and opens the referenced message in a new browser tab. The URL is constructed in the frontend as `https://mail.google.com/mail/#all/<encoded-message-id>`; the original collected URL is never persisted or returned.
 - `LegacyDigest`: the existing `react-markdown` rendering path for records with no `structured_digest`.
 
 On landscape desktop, use three columns: action and time-sensitive work in the widest left column; labeled `Read` and `Low value` summaries in the middle; comparison and history in a narrow right rail. `Read` and `Low value` must show category labels and counts, not only total item counts. On narrower screens, collapse to one column in the same priority order. The primary view uses structured data. Markdown is not parsed to infer UI state. History selection remains unchanged, and legacy records simply display their saved Markdown.
@@ -167,7 +165,7 @@ On landscape desktop, use three columns: action and time-sensitive work in the w
 | `frontend/src/components/EmailDigest/DigestRunProgress.tsx` | Render honest generation phase progress and comparison preview. |
 | `frontend/src/components/EmailDigest/DigestWorkspace.tsx` | Render the responsive action-first three-column workspace. |
 | `frontend/src/components/EmailDigest/TriageLane.tsx` | Render labeled lanes, inline item expansion, and read-only Gmail actions. |
-| `frontend/src/lib/email-digest-view.ts` | Own view-state, comparison labels, category summaries, and Gmail-link construction. |
+| `frontend/src/lib/email-digest-view.ts` | Own view-state, comparison labels, and category summaries. |
 | `docs/user-guide/email-digest.md` | Document lanes, phase status, comparison semantics, and JSON-first compatibility. |
 | `tests/agents/test_email_digest.py` | Contract, prompt, comparison, fallback, and rendered Markdown behavior. |
 | `tests/test_email_digest_service.py` | Thread-safe phase transitions and safe progress payloads. |
@@ -193,5 +191,5 @@ Each stage leaves a usable system. Stage 2 alone gives the CLI standardized outp
 - The page says whether a previous digest was compared, its date, item counts, newly surfaced/ongoing counts, the matching rule, and that no prior email bodies were used.
 - New records render as structured lanes; old records still render their existing Markdown.
 - The landscape layout uses available width for action, labeled lower-priority summaries, and comparison/history without reducing the action queue's prominence; narrow screens preserve the same priority order in one column.
-- Every structured item with a Gmail message ID has an accessible `Open in Gmail` command that opens the referenced message in a new tab without changing message state.
-- CLI behavior, schedule behavior, existing route paths, and the no-body/no-collector-URL privacy boundary remain intact.
+- No digest view or artifact contains a Gmail link or offers a Gmail-opening action.
+- CLI behavior, schedule behavior, existing route paths, and the no-body/no-Gmail-URL privacy boundary remain intact.

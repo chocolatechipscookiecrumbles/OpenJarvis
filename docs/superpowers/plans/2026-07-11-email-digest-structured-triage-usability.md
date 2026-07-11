@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Replace the Email Digest page's opaque generation state and raw-Markdown primary view with a versioned JSON-first digest, honest phase progress, an action-first responsive workspace, explicit previous-digest comparison, and read-only links to referenced Gmail messages.
+**Goal:** Replace the Email Digest page's opaque generation state and raw-Markdown primary view with a versioned JSON-first digest, honest phase progress, an action-first responsive workspace, and explicit previous-digest comparison.
 
-**Architecture:** Python deterministically assigns collected messages to triage lanes and compares stable IDs with the prior digest. The model returns only validated analysis fields; Python composes the versioned artifact and derives Markdown for CLI and legacy compatibility. Existing REST endpoints expose safe structured records and live run phases, while React renders the artifact directly and constructs Gmail deep links from opaque message IDs.
+**Architecture:** Python deterministically assigns collected messages to triage lanes and compares stable IDs with the prior digest. The model returns only validated analysis fields; Python composes the versioned artifact and derives Markdown for CLI and legacy compatibility. Existing REST endpoints expose safe structured records and live run phases, while React renders the artifact directly as a read-only triage workspace.
 
 **Tech Stack:** Python 3.10+, Pydantic 2, FastAPI, pytest, React 19, TypeScript 5.7, Tailwind CSS 4, Lucide React, Vitest, Vite.
 
@@ -13,7 +13,6 @@
 - The structured JSON artifact is the source of truth; Markdown is derived from it.
 - Preserve `jarvis email-digest`, scheduling behavior, and all existing `/api/email-digest` route paths.
 - Never persist or return full email bodies, recipients, prompt input, or collector-provided Gmail URLs.
-- `Open in Gmail` is read-only and uses `https://mail.google.com/mail/#all/<encoded-message-id>` constructed in the frontend.
 - Do not mark read, archive, dismiss, snooze, draft, reply, or otherwise mutate Gmail.
 - Use `Newly surfaced` and `Ongoing` as user-facing comparison labels; do not expose thread counts as headline metrics.
 - Progress percentages represent completed phases only: `0`, `15`, `40`, `55`, `75`, `95`, and `100`.
@@ -33,9 +32,9 @@
 - Modify `src/openjarvis/email_digest_service.py`: own thread-safe run phases and pass a progress reporter into generation.
 - Modify `src/openjarvis/server/email_digest_routes.py`: return safe structured records, compact history, and expanded run state through existing endpoints.
 - Modify `frontend/src/lib/api.ts`: add exact structured digest and run-progress types.
-- Create `frontend/src/lib/email-digest-view.ts`: pure view state, category summary, comparison copy, and Gmail URL helpers.
+- Create `frontend/src/lib/email-digest-view.ts`: pure view state, category summary, and comparison copy helpers.
 - Create `frontend/src/components/EmailDigest/DigestRunProgress.tsx`: accessible phase progress.
-- Create `frontend/src/components/EmailDigest/TriageLane.tsx`: dense labeled lanes, inline detail, and read-only Gmail navigation.
+- Create `frontend/src/components/EmailDigest/TriageLane.tsx`: dense labeled lanes and inline read-only detail.
 - Create `frontend/src/components/EmailDigest/DigestWorkspace.tsx`: metrics and responsive three-column landscape layout.
 - Modify `frontend/src/pages/EmailDigestPage.tsx`: retain fetching/settings orchestration and select structured versus legacy presentation.
 - Modify `docs/user-guide/email-digest.md`: document the delivered JSON-first experience and comparison semantics.
@@ -154,7 +153,7 @@ def test_compose_artifact_preserves_safe_identity_and_comparison_status():
 
     assert artifact.schema_version == 1
     assert artifact.summary.action_count == 1
-    assert artifact.lanes.act_now[0].message_id == "m-action"
+    assert artifact.lanes.act_now[0].subject == "Interview availability"
     assert artifact.lanes.act_now[0].comparison_status == "newly_surfaced"
     assert artifact.lanes.time_sensitive[0].comparison_status == "ongoing"
     assert artifact.low_value_groups[0].category == "generic_job_alert"
@@ -262,7 +261,6 @@ class DigestComparison(StrictModel):
 
 class TriageItem(StrictModel):
     stable_id: str
-    message_id: str
     sender: str
     subject: str
     received_at: str
@@ -355,7 +353,6 @@ def compose_email_digest_artifact(
             comparison_status = "not_compared"
         item = TriageItem(
             stable_id=stable_id,
-            message_id=str(email.get("message_id", "")),
             sender=str(email.get("sender", "")),
             subject=str(email.get("subject", "")),
             received_at=str(email.get("date", "")),
@@ -588,7 +585,7 @@ with patch.object(agent._executor, "execute", return_value=collect_result):
 saved = json.loads((tmp_path / "2026-07-09.json").read_text(encoding="utf-8"))
 assert saved["schema_version"] == 1
 assert saved["prompt_version"] == "email_digest_triage_v1"
-assert saved["structured_digest"]["lanes"]["read"][0]["message_id"] == "m1"
+assert saved["structured_digest"]["lanes"]["read"][0]["subject"] == "Interview availability"
 assert saved["markdown_report"] == result.content
 assert "body" not in json.dumps(saved["structured_digest"])
 assert progress == [
@@ -833,7 +830,7 @@ assert set(history_item) == {
 assert "message_id" not in str(history_item)
 
 detail = await client.get("/api/email-digest/history/2026-07-10")
-assert detail.json()["structured_digest"]["lanes"]["act_now"][0]["message_id"] == "m1"
+assert detail.json()["structured_digest"]["lanes"]["act_now"][0]["subject"] == "Interview availability"
 assert "body" not in str(detail.json())
 assert "gmail_url" not in str(detail.json())
 ```
@@ -1005,14 +1002,13 @@ git commit -m "feat: expose email digest generation progress"
 
 **Interfaces:**
 - Consumes: Task 3 REST payloads.
-- Produces: exact TypeScript artifact/run types, `getEmailDigestViewState()`, `buildGmailMessageUrl()`, `summarizeLaneCategories()`, and `describeComparison()`.
+- Produces: exact TypeScript artifact/run types, `getEmailDigestViewState()`, `summarizeLaneCategories()`, and `describeComparison()`.
 
 - [ ] **Step 1: Write failing pure helper tests**
 
 ```typescript
 import { describe, expect, it } from 'vitest';
 import {
-  buildGmailMessageUrl,
   describeComparison,
   getEmailDigestViewState,
   summarizeLaneCategories,
@@ -1026,12 +1022,6 @@ describe('email digest view helpers', () => {
         activeRun: { status: 'running' },
       }),
     ).toBe('generating');
-  });
-
-  it('constructs a read-only Gmail deep link from the opaque message id', () => {
-    expect(buildGmailMessageUrl('msg/with space')).toBe(
-      'https://mail.google.com/mail/#all/msg%2Fwith%20space',
-    );
   });
 
   it('summarizes all category labels with counts', () => {
@@ -1077,7 +1067,6 @@ export type EmailDigestDeadlineConfidence = 'explicit' | 'inferred' | 'none';
 
 export interface EmailDigestTriageItem {
   stable_id: string;
-  message_id: string;
   sender: string;
   subject: string;
   received_at: string;
@@ -1167,10 +1156,6 @@ export function getEmailDigestViewState({
   return report ? 'ready' : 'empty';
 }
 
-export function buildGmailMessageUrl(messageId: string): string {
-  return `https://mail.google.com/mail/#all/${encodeURIComponent(messageId)}`;
-}
-
 export function summarizeLaneCategories(
   items: Array<{ categories: string[] }>,
 ): Array<{ category: string; label: string; count: number }> {
@@ -1257,9 +1242,8 @@ export function DigestRunProgress({ run }: { run: EmailDigestRun }) {
 - [ ] **Step 2: Implement labeled lanes and inline detail**
 
 ```tsx
-import { ExternalLink } from 'lucide-react';
 import type { EmailDigestTriageItem } from '../../lib/api';
-import { buildGmailMessageUrl, summarizeLaneCategories } from '../../lib/email-digest-view';
+import { summarizeLaneCategories } from '../../lib/email-digest-view';
 
 function TriageItemRow({ item }: { item: EmailDigestTriageItem }) {
   return (
@@ -1277,16 +1261,6 @@ function TriageItemRow({ item }: { item: EmailDigestTriageItem }) {
         {item.why_it_matters && <p>{item.why_it_matters}</p>}
         {item.key_details.length > 0 && <ul className="list-disc space-y-1 pl-5">{item.key_details.map((detail) => <li key={detail}>{detail}</li>)}</ul>}
         {item.suggested_next_action && <p><strong style={{ color: 'var(--color-text)' }}>Next:</strong> {item.suggested_next_action}</p>}
-        <a
-          aria-label={`Open ${item.subject} in Gmail`}
-          className="inline-flex items-center gap-1.5 text-sm font-medium"
-          href={buildGmailMessageUrl(item.message_id)}
-          rel="noreferrer"
-          target="_blank"
-          title="Open in Gmail"
-        >
-          <ExternalLink size={14} /> Open in Gmail
-        </a>
       </div>
     </details>
   );
@@ -1435,9 +1409,9 @@ Manual verification at widths `1440`, `1024`, `768`, and `390` pixels:
 - `1440`: three columns are visible, the action column is widest, and all four metrics fit one row.
 - `1024`: content remains readable with no horizontal overflow; the right rail may stack below the first two columns.
 - `768`: metrics use two columns and lanes stack in action-first order.
-- `390`: one column, no clipped sender/subject text, and `Open in Gmail` remains reachable by keyboard/touch.
+- `390`: one column, no clipped sender/subject text, and inline details remain reachable by keyboard/touch.
 - Expanding an item does not replace the summary or resize unrelated columns.
-- Clicking `Open in Gmail` opens a new tab and does not call any mutation endpoint.
+- The workspace contains no Gmail links and calls no Gmail mutation endpoint.
 
 - [ ] **Step 6: Commit Task 5**
 
@@ -1475,12 +1449,12 @@ The first screen is action-first:
 
 Comparison uses the Gmail conversation ID when available and normalized sender plus subject as a fallback. It uses saved safe metadata, never previous email bodies.
 
-Select an item to expand its explanation, deadline confidence, key details, and suggested next action. **Open in Gmail** opens the referenced message in a new tab. The digest page is read-only and never marks messages read, archives them, or sends replies.
+Select an item to expand its explanation, deadline confidence, key details, and suggested next action. The digest page is read-only, contains no Gmail links, and never marks messages read, archives them, or sends replies.
 
 Older history records without structured JSON continue to display their saved Markdown report.
 ```
 
-Update privacy text to distinguish collector-provided URLs from frontend-constructed deep links. State that history stores opaque message/thread IDs for comparison and navigation but not email bodies, recipients, prompt input, or source Gmail URLs.
+Update privacy text to state that internal history may store opaque message/thread IDs for comparison, but API-facing structured items contain no message IDs, email bodies, recipients, prompt input, or Gmail URLs.
 
 - [ ] **Step 2: Run the focused backend suite**
 
@@ -1516,7 +1490,7 @@ Run: `git status --short`
 
 Expected: only the declared feature files are changed beyond the user's pre-existing workspace changes.
 
-Search the API-facing fixture output for forbidden fields and confirm none appear: `body`, `recipients`, `gmail_url`, `prompt_input`, or raw model output. Confirm that structured items retain only the opaque `message_id` needed by the frontend deep-link helper.
+Search the API-facing fixture output for forbidden fields and confirm none appear: `message_id`, `body`, `recipients`, `gmail_url`, `prompt_input`, or raw model output inside `structured_digest`.
 
 - [ ] **Step 6: Commit documentation and verification fixes**
 
